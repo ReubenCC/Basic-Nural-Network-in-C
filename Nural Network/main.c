@@ -3,9 +3,6 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <math.h>
-#include <time.h>
-#include <string.h>
-#include <float.h>
 
 typedef struct {
 	uint size;
@@ -15,10 +12,11 @@ typedef struct {
 }Layer;
 
 typedef struct {
-	uint num_inputs;
 	uint size; // number of layers not including the input layer
+	uint num_inputs;
 	float* inputs;
 	Layer** layers;
+	uint num_outputs;
 	float* outputs;
 }Network;
 
@@ -58,7 +56,8 @@ Network* new_network(uint size, uint* dimentions) {
 	Network* network = malloc(sizeof*network);
 	network->num_inputs = *dimentions;
 	network->inputs = malloc(*dimentions * sizeof(float));
-	network->outputs = malloc(dimentions[size-2] * sizeof(float));
+	network->num_outputs = dimentions[size-1];
+	network->outputs = malloc(dimentions[size-1] * sizeof(float));
 	network->size = size-1;
 	network->layers = malloc(sizeof(Layer*)*(size-1));
 	for (uint i = 1; i < size; i++)
@@ -120,56 +119,60 @@ void process_network(Network* network) {
 }
 
 void test_network(Network* network) {
-	FILE* testing_lables = fopen("test-labels", "rb");
-	FILE* testing_images = fopen("test-images", "rb");
+	FILE* testing_data = fopen("testing_data.bin", "rb");
+	if (!testing_data)
+		printf("Could not find testing_data.bin\nTry placing file in the same directory as this executable\n");
 
-	fseek(testing_lables, 8, SEEK_SET);
-	fseek(testing_images, 16, SEEK_SET);
+	unsigned char* raw_img = malloc(sizeof(unsigned char) * network->num_inputs);
+
+	fseek(testing_data, 0, SEEK_END);
+	uint num_data = ftell(testing_data) / (network->num_inputs + 1);
+	fseek(testing_data, 0, SEEK_SET);
+
 	double acuracy = 0;
-	for (int i = 0; i < 10000; i++) {
+	for (int i = 0; i < num_data; i++) {
 		unsigned char lable;
-		unsigned char raw_img[784];
-		fread(&lable, 1, 1, testing_lables);
-		fread(raw_img, 1, 784, testing_images);
-		for (short i = 0; i < 784; i++)
+		fread(&lable, 1, 1, testing_data);
+		fread(raw_img, 1, network->num_inputs, testing_data);
+		for (short i = 0; i < network->num_inputs; i++)
 			network->inputs[i] = (float)raw_img[i] / 255;
 		process_network(network);
 		int max = 0;
-		for (char i = 1; i < 10; i++) {
+		for (char i = 1; i < network->num_outputs; i++) {
 			if (network->outputs[i] > network->outputs[max])
 				max = i;
 		}
 		if (max == lable)
 			acuracy++;
 	}
-	fclose(testing_lables);
-	fclose(testing_images);
+	free(raw_img);
+	fclose(testing_data);
 
-	acuracy /= 100;
+	acuracy /= (float)num_data / 100;
 	printf("%3.2f%%\n", acuracy);
 }
 
 void calculate_gradient(Network* network, float*** weights, float** biases, unsigned char lable) {
-	float* outputs = malloc(sizeof(float) * 10); // optimise this out
-	memset(outputs, 0, sizeof(float) * 10);
-	for (char i = 0; i < 10; i++) {
+	float* outputs = malloc(sizeof(float) * network->num_outputs); // optimise this out
+	memset(outputs, 0, sizeof(float) * network->num_outputs);
+	for (char i = 0; i < network->num_outputs; i++) {
 		for (uint ii = 0; ii < network->layers[network->size-2]->size; ii++)
 			outputs[i] += network->layers[network->size-2]->values[ii] * network->layers[network->size-1]->weights[i][ii];
 		outputs[i] += network->layers[network->size-1]->biases[i];
 	}
 
-	char max = 9;
+	char max = network->num_outputs - 1;
 	float sum = 0;
-	for (char i = 0; i < 9; i++) {
+	for (char i = 0; i < network->num_outputs - 1; i++) {
 		if (outputs[i] > outputs[max]) {
 			max = i;
 		}
 	}
-	for (char i = 0; i < 10; i++) {
+	for (char i = 0; i < network->num_outputs; i++) {
 		sum += exp(outputs[i] - outputs[max]);
 	}
 
-	for (unsigned char i = 0; i < 10; i++) {
+	for (unsigned char i = 0; i < network->num_outputs; i++) {
 		biases[network->size-1][i] = exp(outputs[i]-outputs[max]) / sum - (i == lable);
 		for (uint ii = 0; ii < network->layers[network->size-2]->size; ii++)
 			weights[network->size-1][i][ii] += biases[network->size-1][i] * network->layers[network->size-2]->values[ii];
@@ -189,11 +192,15 @@ void calculate_gradient(Network* network, float*** weights, float** biases, unsi
 }
 
 void train_network(Network* network, uint batch_size, float learning_rate) {
-	FILE* training_lables = fopen("training-labels", "rb");
-	FILE* training_images = fopen("training-images", "rb");
+	FILE* training_data = fopen("training_data.bin", "rb");
+	if (!training_data)
+		printf("Could not find training_data.bin\nTry placing file in the same directory as this executable\n");
 
-	fseek(training_lables, 8, SEEK_SET);
-	fseek(training_images, 16, SEEK_SET);
+	unsigned char* raw_img = malloc(sizeof(unsigned char) * network->num_inputs);
+
+	fseek(training_data, 0, SEEK_END);
+	uint num_data = ftell(training_data) / (network->num_inputs + 1);
+	fseek(training_data, 0, SEEK_SET);
 
 	float*** weights = malloc(sizeof(float**) * network->size);
 	float*** biases = malloc(sizeof(float**) * batch_size);
@@ -210,8 +217,8 @@ void train_network(Network* network, uint batch_size, float learning_rate) {
 			biases[i][ii] = malloc(sizeof(float) * network->layers[ii]->size);
 	}
 
-	for (short i = 0; i < 3750; i++) {
-		if (!(i%375))
+	for (short i = 0; i < num_data/batch_size; i++) {
+		if (!(i%(num_data / (batch_size * 25))))
 			test_network(network);
 		
 		for (uint ii = 0; ii < network->size; ii++)
@@ -220,11 +227,10 @@ void train_network(Network* network, uint batch_size, float learning_rate) {
 
 		for (char ii = 0; ii < batch_size; ii++) {
 			unsigned char lable;
-			unsigned char raw_img[784];
-			fread(&lable, 1, 1, training_lables);
-			fread(raw_img, 1, 784, training_images);
+			fread(&lable, 1, 1, training_data);
+			fread(raw_img, 1, network->num_inputs, training_data);
 
-			for (short iii = 0; iii < 784; iii++)
+			for (short iii = 0; iii < network->num_inputs; iii++)
 				network->inputs[iii] = (float)raw_img[iii] / 255;
 
 			process_network(network);
@@ -246,50 +252,35 @@ void train_network(Network* network, uint batch_size, float learning_rate) {
 		}
 	}
 
+	free(raw_img);
 	for (uint i = 0; i < network->size; i++) {
 		for (uint ii = 0; ii < network->layers[i]->size; ii++)
 			free(weights[i][ii]);
 		free(weights[i]);
 	}
 	free(weights);
-	for (char i = 0; i < 16; i++) {
+	for (char i = 0; i < batch_size; i++) {
 		for (uint ii = 0; ii < network->size; ii++)
 			free(biases[i][ii]);
 		free(biases[i]);
 	}
 	free(biases);
-	fclose(training_lables);
-	fclose(training_images);
+	fclose(training_data);
 }
 
 int main(int argc, char** argv) {
 	srand(time(0));
-	//
-	//uint* dimentions = malloc(sizeof(uint) * 3);
-	//dimentions[0] = 2;
-	//dimentions[1] = 3;
-	//dimentions[2] = 2;
-	//
-	//Network* network = new_network(3, dimentions);
-	//network->inputs[0] = 1;
-	//network->inputs[1] = 1;
-	//
-	//process_network(network);
-	//
-	//for (uint i = 0; i < network->layers[network->size - 1]->size; i++)
-	//	printf("%f\n\n", network->layers[network->size - 1]->values[i]);
-	//for (uint i = 0; i < network->layers[0]->size; i++)
-	//	for (uint ii = 0; ii < network->num_inputs; ii++)
-	//		printf("%f\n", network->layers[0]->weights[i][ii]);
+
 	uint* dimentions = malloc(sizeof(uint) * 4);
-	dimentions[0] = 784;
+	dimentions[0] = 32*32*3;
 	dimentions[1] = 200;
 	dimentions[2] = 80;
 	dimentions[3] = 10;
 
 	Network* network = new_network(4, dimentions);
 
-	train_network(network, 16, 0.2);
+	train_network(network, 16, 0.1);
 
 	test_network(network);
+	getchar();
 }

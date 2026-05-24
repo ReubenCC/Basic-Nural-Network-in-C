@@ -20,16 +20,10 @@
     </ClCompile>
   </ItemGroup>
   <ItemGroup>
-    <None Include="test-images">
+    <None Include="training_data.bin">
       <Filter>Resource Files</Filter>
     </None>
-    <None Include="test-labels">
-      <Filter>Resource Files</Filter>
-    </None>
-    <None Include="training-images">
-      <Filter>Resource Files</Filter>
-    </None>
-    <None Include="training-labels">
+    <None Include="testing_data.bin">
       <Filter>Resource Files</Filter>
     </None>
   </ItemGroup>
